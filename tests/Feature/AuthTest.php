@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Models\User;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\InteractsWithAuth;
 use Tests\TestCase;
 
@@ -77,6 +79,94 @@ class AuthTest extends TestCase
 
         $this->assertGuest();
         $this->assertStringContainsString('not been approved', (string) $this->failureMessage());
+    }
+
+    // SC-AUT-05 langkah 1: format nomor WA
+    public static function invalidWhatsappNumbers(): array
+    {
+        return [
+            'terlalu pendek'     => ['12345'],
+            'diawali 07 bukan 08' => ['0712345678'],
+        ];
+    }
+
+    #[DataProvider('invalidWhatsappNumbers')]
+    public function test_register_rejects_invalid_whatsapp_number(string $number): void
+    {
+        $this->post('/register', $this->registerPayload(['no_hp' => $number]))
+            ->assertSessionHasErrors('no_hp');
+
+        $this->assertStringContainsString('valid WhatsApp number', (string) $this->failureMessage());
+        $this->assertDatabaseMissing('users', ['email' => 'petugas.baru@mamexpress.test']);
+    }
+
+    // SC-AUT-05 langkah 2: email atau no WA yang sudah terdaftar
+    public function test_register_rejects_duplicate_whatsapp_number(): void
+    {
+        $this->post('/register', $this->registerPayload())->assertRedirect('/login');
+
+        $this->post('/register', $this->registerPayload([
+            'email' => 'lain@mamexpress.test',
+            'no_hp' => '081200000001', // sama dengan akun pertama
+        ]))->assertSessionHasErrors('no_hp');
+
+        $this->assertDatabaseMissing('users', ['email' => 'lain@mamexpress.test']);
+    }
+
+    public function test_register_rejects_duplicate_email_regardless_of_letter_case(): void
+    {
+        $this->post('/register', $this->registerPayload())->assertRedirect('/login');
+
+        $this->post('/register', $this->registerPayload([
+            'email' => 'PETUGAS.BARU@MAMEXPRESS.TEST', // huruf besar
+            'no_hp' => '081200000002',
+        ]))->assertSessionHasErrors('email');
+
+        $this->assertStringContainsString('already registered', (string) $this->failureMessage());
+        $this->assertSame(1, User::whereRaw('LOWER(email) = ?', ['petugas.baru@mamexpress.test'])->count());
+    }
+
+    // SC-AUT-05 langkah 3: aturan password
+    public static function invalidPasswords(): array
+    {
+        return [
+            'kurang dari 8 karakter' => ['abc123', 'abc123'],
+            'tanpa angka'            => ['abcdefgh', 'abcdefgh'],
+            'konfirmasi berbeda'     => ['Password123', 'Password124'],
+        ];
+    }
+
+    #[DataProvider('invalidPasswords')]
+    public function test_register_rejects_invalid_password(string $password, string $confirmation): void
+    {
+        $this->post('/register', $this->registerPayload([
+            'password' => $password,
+            'password_confirmation' => $confirmation,
+        ]))->assertSessionHasErrors();
+
+        $this->assertDatabaseMissing('users', ['email' => 'petugas.baru@mamexpress.test']);
+    }
+
+    // SC-AUT-05 langkah 4: terms tidak dicentang
+    public function test_register_requires_terms_to_be_accepted(): void
+    {
+        $payload = $this->registerPayload();
+        unset($payload['terms']); // checkbox yang tidak dicentang tidak ikut terkirim
+
+        $this->post('/register', $payload)->assertSessionHasErrors('terms');
+
+        $this->assertStringContainsString('Terms of Use', (string) $this->failureMessage());
+        $this->assertDatabaseMissing('users', ['email' => 'petugas.baru@mamexpress.test']);
+    }
+
+    // SC-AUT-05 langkah 5: role owner_admin lewat request manual
+    public function test_register_cannot_create_an_owner_account(): void
+    {
+        $this->post('/register', $this->registerPayload(['role' => 'owner_admin']))
+            ->assertSessionHasErrors('role');
+
+        $this->assertStringContainsString('valid role', (string) $this->failureMessage());
+        $this->assertDatabaseMissing('users', ['email' => 'petugas.baru@mamexpress.test']);
     }
 
     // SC-AUT-06: tamu ditolak, logout mematikan sesi
