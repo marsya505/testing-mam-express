@@ -209,24 +209,33 @@ class ProcessingPrcTest extends TestCase
         $this->actingAs($this->petugas)
             ->get('/processing/orders')
             ->assertViewHas('orders', function (array $orders) {
-                return array_column($orders, 'code') === ['TST-0201', 'TST-0202', 'TST-0203'];
+                // Seeder sudah membuat pesanan bawaan, jadi hanya kode TST- yang dibandingkan
+                $codes = array_values(array_filter(
+                    array_column($orders, 'code'),
+                    fn ($c) => str_starts_with($c, 'TST-02')
+                ));
+
+                return $codes === ['TST-0201', 'TST-0202', 'TST-0203'];
             });
     }
 
     public function test_prc02_langkah3_ringkasan_jumlah_per_status_benar(): void
     {
+        // Seeder sudah membuat pesanan bawaan, jadi yang diuji adalah SELISIH terhadap kondisi awal
+        $awal = $this->actingAs($this->petugas)->get('/processing/orders')->viewData('counts');
+
         $this->makeOrder(Order::STATUS_QUEUED);
         $this->makeOrder(Order::STATUS_QUEUED);
         $this->makeOrder(Order::STATUS_PROCESSED);
         $this->makeOrder(Order::STATUS_PACKED);
-        $this->makeOrder(Order::STATUS_DONE);
+        $this->makeOrder(Order::STATUS_DONE); // tidak boleh dihitung
 
-        $this->actingAs($this->petugas)
-            ->get('/processing/orders')
-            ->assertViewHas('counts', fn (array $c) => $c['all'] === 4
-                && $c['queued'] === 2
-                && $c['processing'] === 1
-                && $c['ready'] === 1);
+        $akhir = $this->actingAs($this->petugas)->get('/processing/orders')->viewData('counts');
+
+        $this->assertSame(4, $akhir['all'] - $awal['all']);
+        $this->assertSame(2, $akhir['queued'] - $awal['queued']);
+        $this->assertSame(1, $akhir['processing'] - $awal['processing']);
+        $this->assertSame(1, $akhir['ready'] - $awal['ready']);
     }
 
     public function test_prc02_langkah4_tombol_aksi_hanya_untuk_langkah_jatah_petugas(): void
@@ -248,18 +257,21 @@ class ProcessingPrcTest extends TestCase
 
     public function test_prc02_langkah5_pesanan_lewat_estimasi_ditandai_terlambat(): void
     {
+        $awal = $this->actingAs($this->petugas)->get('/processing/orders')->viewData('counts');
+
         $this->makeOrder(Order::STATUS_QUEUED, 'TST-0501', placedAt: now()->subDays(30));
         $this->makeOrder(Order::STATUS_QUEUED, 'TST-0502', placedAt: now());
 
-        $this->actingAs($this->petugas)
-            ->get('/processing/orders')
-            ->assertViewHas('orders', function (array $orders) {
-                $byCode = collect($orders)->keyBy('code');
+        $response = $this->actingAs($this->petugas)->get('/processing/orders');
 
-                return $byCode['TST-0501']['overdue'] === true
-                    && $byCode['TST-0502']['overdue'] === false;
-            })
-            ->assertViewHas('counts', fn (array $c) => $c['overdue'] === 1);
+        $response->assertViewHas('orders', function (array $orders) {
+            $byCode = collect($orders)->keyBy('code');
+
+            return $byCode['TST-0501']['overdue'] === true
+                && $byCode['TST-0502']['overdue'] === false;
+        });
+
+        $this->assertSame(1, $response->viewData('counts')['overdue'] - $awal['overdue']);
     }
 
     // ============================================================ SC-PRC-03
