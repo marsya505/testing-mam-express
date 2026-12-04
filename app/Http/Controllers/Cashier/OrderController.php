@@ -56,7 +56,7 @@ class OrderController extends Controller
         $data = $request->validate([
             'whatsapp' => ['required', 'string', 'max:20', 'regex:/^[0-9+\s\-()]{8,20}$/'],
             'customer_name' => ['required', 'string', 'max:100'],
-            'weight' => ['required', 'numeric', 'gt:0'],
+            'weight' => ['required', 'numeric', 'min:0.01', 'max:999.99'],
             'service' => ['required', Rule::exists('jenis_layanan', 'id_layanan')->where('status_aktif', true)],
             'payment' => ['required', Rule::in(['cash_paid', 'transfer'])],
             'notes' => ['nullable', 'string', 'max:255'],
