@@ -1,4 +1,4 @@
-@extends('layouts.owner')
+@extends('Layouts.owner')
 
 @section('title', 'Service Pricing')
 @section('heading', 'Service Pricing')

@@ -1,4 +1,4 @@
-@extends('layouts.owner')
+@extends('Layouts.owner')
 
 @section('title', 'Raw Material Inventory')
 @section('heading', 'Raw Material Inventory')

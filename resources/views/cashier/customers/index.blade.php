@@ -1,4 +1,4 @@
-@extends('layouts.cashier')
+@extends('Layouts.cashier')
 
 @section('title', 'Customers - Mam Express')
 @section('breadcrumb', 'Customer')

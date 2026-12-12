@@ -12,6 +12,10 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Di Railway, HTTPS diurus proxy di depan aplikasi. Percayai header proxy (X-Forwarded-Proto)
+        // supaya route()/url() menghasilkan https:// dan form login tidak dikirim ke alamat http://
+        $middleware->trustProxies(at: '*');
+
         $middleware->alias([
             'role' => \App\Http\Middleware\RoleMiddleware::class,
         ]);
