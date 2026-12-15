@@ -1,4 +1,4 @@
-@extends('layouts.cashier')
+@extends('Layouts.cashier')
 
 @section('title', $order['code'] . ' - Mam Express')
 @section('breadcrumb', 'Order List › ' . $order['code'])

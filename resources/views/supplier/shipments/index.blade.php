@@ -1,4 +1,4 @@
-@extends('layouts.supplier')
+@extends('Layouts.supplier')
 
 @section('title', 'Shipments')
 @section('heading', 'Shipments')

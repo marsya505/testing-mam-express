@@ -1,4 +1,4 @@
-@extends('layouts.cashier')
+@extends('Layouts.cashier')
 
 @section('title', $customer['name'] . ' - History - Mam Express')
 @section('breadcrumb', 'Customer › ' . $customer['name'])

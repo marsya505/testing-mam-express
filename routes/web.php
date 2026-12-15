@@ -70,6 +70,7 @@ Route::middleware(['auth', 'role:owner_admin'])->prefix('owner')->name('owner.')
     // Report
     Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
     Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
+    Route::get('/reports/pdf', [ReportController::class, 'pdf'])->name('reports.pdf');
     Route::get('/reports/print', [ReportController::class, 'printView'])->name('reports.print');
 
     // Employee

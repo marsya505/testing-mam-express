@@ -1,4 +1,4 @@
-@extends('layouts.processing')
+@extends('Layouts.processing')
 
 @section('title', 'Work Session - Mam Express')
 @section('breadcrumb', 'Work session')

@@ -1,4 +1,4 @@
-@extends('layouts.owner')
+@extends('Layouts.owner')
 
 @section('title', 'Report')
 @section('heading', 'Report')
@@ -25,7 +25,7 @@
                 class="flex items-center gap-2 px-4 py-3 text-sm hover:bg-gray-50">
                 <i class="ti ti-file-spreadsheet"></i> Excel (.csv)
             </a>
-            <a href="{{ route('owner.reports.print', $exportQuery) }}" target="_blank"
+            <a href="{{ route('owner.reports.pdf', $exportQuery) }}"
                 class="flex items-center gap-2 px-4 py-3 text-sm hover:bg-gray-50">
                 <i class="ti ti-file-type-pdf"></i> PDF
             </a>
@@ -114,7 +114,7 @@
                 class="inline-flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg px-5 py-3 text-sm font-semibold">
                 <i class="ti ti-file-spreadsheet"></i> Download Excel
             </a>
-            <a href="{{ route('owner.reports.print', $exportQuery) }}" target="_blank"
+            <a href="{{ route('owner.reports.pdf', $exportQuery) }}"
                 class="inline-flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg px-5 py-3 text-sm font-semibold">
                 <i class="ti ti-file-type-pdf"></i> Download PDF
             </a>

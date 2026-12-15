@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Owner;
 
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,18 @@ class ReportController extends Controller
     public function printView(Request $request)
     {
         return view('owner.reports.print', $this->buildReport($request));
+    }
+
+    /** Real PDF file download (generated server-side with DomPDF). */
+    public function pdf(Request $request)
+    {
+        $report = $this->buildReport($request);
+
+        $filename = 'order-report-' . $report['start']->format('Y-m-d') . '_to_' . $report['end']->format('Y-m-d') . '.pdf';
+
+        return Pdf::loadView('owner.reports.pdf', $report)
+            ->setPaper('a4', 'portrait')
+            ->download($filename);
     }
 
     /** Excel-compatible CSV download. */
