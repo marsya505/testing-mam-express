@@ -10,17 +10,6 @@ use Laravel\Dusk\Browser;
 use Tests\Browser\Concerns\ShowsSteps;
 use Tests\DuskTestCase;
 
-/**
- * SC-E2E-01 di browser sungguhan: siklus restock dari stok rendah sampai stok hasil restock terpakai.
- * Tiga jendela Chrome: Owner, Supplier A (lalu dipakai ulang sebagai Petugas), dan Kasir.
- *
- * Sebelum menjalankan, reset data:  php artisan migrate:fresh --seed --env=dusk.local
- * Aplikasi harus menyala:           php artisan serve --env=dusk.local
- * Jalankan:                         php artisan dusk tests/Browser/E2eRestockCycleBrowserTest.php
- *
- * Akun: owner@mamexpress.test, aroma@mamexpress.test, kartiko@gmail.com (password123),
- *       dewi@mamexpress.test (petugas, dibuat oleh tes ini, password123).
- */
 class E2eRestockCycleBrowserTest extends DuskTestCase
 {
     use ShowsSteps;
@@ -39,7 +28,11 @@ class E2eRestockCycleBrowserTest extends DuskTestCase
         }, 'Login tidak berhasil: masih di halaman login');
     }
 
-    /** Isi field lewat JS (untuk komponen berdesain khusus). Kalau $onlyIfEmpty, jangan timpa isi bawaan. */
+    /**
+     * Isi field lewat JS (untuk komponen berdesain khusus). Kalau $onlyIfEmpty, jangan timpa isi bawaan.
+     * Nilai tanggal diberikan dalam format "Y-m-d H:i"; formatnya disesuaikan otomatis dengan tipe input
+     * (date, datetime-local, atau teks biasa).
+     */
     private function jsSet(Browser $browser, string $css, string $value, bool $onlyIfEmpty = false): void
     {
         $selector = json_encode($css);
@@ -51,7 +44,16 @@ class E2eRestockCycleBrowserTest extends DuskTestCase
             if (!el) { return false; }
             if ({$guard} && el.value) { return true; }
             el.scrollIntoView({block: 'center'});
-            el.value = {$val};
+
+            let v = {$val};
+            if (el.type === 'datetime-local') {
+                v = v.replace(' ', 'T');
+                if (v.length === 10) { v += 'T09:00'; }
+            } else if (el.type === 'date') {
+                v = v.substring(0, 10);
+            }
+
+            el.value = v;
             el.dispatchEvent(new Event('input', {bubbles: true}));
             el.dispatchEvent(new Event('change', {bubbles: true}));
             return true;
@@ -60,7 +62,7 @@ class E2eRestockCycleBrowserTest extends DuskTestCase
         $this->assertTrue((bool) ($ok[0] ?? false), "Elemen {$css} tidak ditemukan di halaman");
     }
 
-    /** Klik lewat JS (radio, checkbox, atau tombol yang tertutup ikon). */
+    /** Klik lewat JS (radio, atau tombol yang tertutup ikon). */
     private function jsClick(Browser $browser, string $css): void
     {
         $selector = json_encode($css);
@@ -77,41 +79,31 @@ class E2eRestockCycleBrowserTest extends DuskTestCase
     }
 
     /** Pastikan checkbox tercentang (tidak membalik kalau sudah tercentang). */
-private function jsCheck(Browser $browser, string $css): void
-{
-    $selector = json_encode($css);
+    private function jsCheck(Browser $browser, string $css): void
+    {
+        $selector = json_encode($css);
 
-    $ok = $browser->script("
-        const el = document.querySelector({$selector});
-        if (!el) { return false; }
-        el.scrollIntoView({block: 'center'});
-        if (!el.checked) { el.click(); }
-        return true;
-    ");
+        $ok = $browser->script("
+            const el = document.querySelector({$selector});
+            if (!el) { return false; }
+            el.scrollIntoView({block: 'center'});
+            if (!el.checked) { el.click(); }
+            return true;
+        ");
 
-    $this->assertTrue((bool) ($ok[0] ?? false), "Elemen {$css} tidak ditemukan di halaman");
-}
+        $this->assertTrue((bool) ($ok[0] ?? false), "Elemen {$css} tidak ditemukan di halaman");
+    }
 
-/** Ringkasan kondisi form dan pesan error di halaman, untuk membaca sebab kegagalan. */
-private function diagnose(Browser $browser, string $formCss): string
-{
-    $selector = json_encode($formCss);
+    /** Klik tombol yang memunculkan dialog konfirmasi browser, lalu setujui dialognya. */
+    private function jsClickAndAccept(Browser $browser, string $css): void
+    {
+        $browser->script("
+            window.confirm = function () { return true; };
+            window.alert = function () {};
+        ");
 
-    $info = $browser->script("
-        const f = document.querySelector({$selector});
-        const errs = [...document.querySelectorAll('.error, .invalid-feedback, .text-red-500, .text-danger, [role=alert], .alert, .toast')]
-            .map(e => e.innerText.trim()).filter(Boolean);
-        return JSON.stringify({
-            url: location.href,
-            errors: errs,
-            formFound: !!f,
-            fields: f ? [...f.elements].map(e => ({name: e.name, type: e.type, value: e.value, checked: e.checked, required: e.required})) : [],
-            buttons: f ? [...f.querySelectorAll('button')].map(b => ({type: b.type, text: b.innerText.trim(), disabled: b.disabled})) : []
-        });
-    ");
-
-    return (string) ($info[0] ?? 'tidak ada info');
-}
+        $this->jsClick($browser, $css);
+    }
 
     /** Pilih nilai field: radio dengan value tersebut, atau select biasa. */
     private function pick(Browser $browser, string $name, string $value): void
@@ -127,6 +119,81 @@ private function diagnose(Browser $browser, string $formCss): string
         }
 
         $browser->pause(400);
+    }
+
+    /** Ringkasan kondisi form dan pesan error di halaman, untuk membaca sebab kegagalan. */
+    private function diagnose(Browser $browser, string $formCss): string
+    {
+        $selector = json_encode($formCss);
+
+        $info = $browser->script("
+            const f = document.querySelector({$selector});
+            const errs = [...document.querySelectorAll('.error, .invalid-feedback, .text-red-500, .text-danger, [role=alert], .alert, .toast')]
+                .map(e => e.innerText.trim()).filter(Boolean);
+            return JSON.stringify({
+                url: location.href,
+                errors: errs,
+                formFound: !!f,
+                fields: f ? [...f.elements].map(e => ({name: e.name, type: e.type, value: e.value, checked: e.checked})) : [],
+                buttons: f ? [...f.querySelectorAll('button')].map(b => ({type: b.type, text: b.innerText.trim(), disabled: b.disabled})) : []
+            });
+        ");
+
+        return (string) ($info[0] ?? 'tidak ada info');
+    }
+
+    /** Peta halaman: semua form (action dan nama field), link, dan tombol. Untuk membaca struktur halaman. */
+    private function pageMap(Browser $browser): string
+    {
+        $info = $browser->script("
+            return JSON.stringify({
+                url: location.href,
+                title: document.title,
+                forms: [...document.forms].map(f => ({
+                    action: f.getAttribute('action'),
+                    method: f.getAttribute('method'),
+                    fields: [...f.elements].map(e => e.name).filter(Boolean)
+                })),
+                links: [...document.querySelectorAll('main a, .content a, a.btn, a[href*=\"supplier\"]')]
+                    .map(a => (a.innerText || '').trim() + ' -> ' + a.getAttribute('href'))
+                    .filter(t => t.length > 6).slice(0, 25),
+                buttons: [...document.querySelectorAll('button')]
+                    .map(b => (b.innerText || '').trim()).filter(Boolean).slice(0, 20)
+            });
+        ");
+
+        return (string) ($info[0] ?? 'tidak ada info');
+    }
+
+    /** Cari halaman yang memuat form pengiriman (field "carrier") dan kembalikan selector form-nya. */
+    private function findShipmentForm(Browser $supplier, string $key): string
+    {
+        $candidates = [
+            "/supplier/restock/{$key}",
+            "/supplier/shipments/{$key}",
+            "/supplier/shipments/{$key}/edit",
+            '/supplier/shipments',
+        ];
+
+        $maps = [];
+
+        foreach ($candidates as $path) {
+            $supplier->visit($path)->pause(1000);
+
+            $action = $supplier->script("
+                const field = document.querySelector('[name=\"carrier\"]');
+                const form = field ? field.closest('form') : null;
+                return form ? form.getAttribute('action') : null;
+            ");
+
+            if (! empty($action[0])) {
+                return 'form[action="' . $action[0] . '"]';
+            }
+
+            $maps[] = $path . ' => ' . $this->pageMap($supplier);
+        }
+
+        $this->fail("Form pengiriman (field carrier) tidak ditemukan di halaman mana pun.\n" . implode("\n", $maps));
     }
 
     // ================================================================ helper data
@@ -246,52 +313,52 @@ private function diagnose(Browser $browser, string $formCss): string
 
             // ---- Langkah 3: Supplier A mengonfirmasi
             $key = $this->openSupplierRestock($supplier, $restock);
-$this->step($supplier, 3, "Supplier A mengonfirmasi restock {$restock->kode_restock}", 'SUPPLIER');
+            $this->step($supplier, 3, "Supplier A mengonfirmasi restock {$restock->kode_restock}", 'SUPPLIER');
 
-$this->jsSet($supplier, 'form[action$="/confirm"] [name="estimated_delivery"]', now()->addDays(2)->format('Y-m-d'));
-$this->jsSet($supplier, 'form[action$="/confirm"] [name="confirmation_note"]', 'Siap dikirim');
-$this->jsCheck($supplier, 'form[action$="/confirm"] [name="agree"]');
-$supplier->pause(800);
-$this->proof($supplier, 'e2e01-langkah3-form-konfirmasi');
+            $this->jsSet($supplier, 'form[action$="/confirm"] [name="estimated_delivery"]', now()->addDays(2)->format('Y-m-d H:i'));
+            $this->jsSet($supplier, 'form[action$="/confirm"] [name="confirmation_note"]', 'Siap dikirim');
+            $this->jsCheck($supplier, 'form[action$="/confirm"] [name="agree"]');
+            $supplier->pause(800);
+            $this->proof($supplier, 'e2e01-langkah3-form-konfirmasi');
 
-$kondisiForm = $this->diagnose($supplier, 'form[action$="/confirm"]');
+            $this->jsClick($supplier, 'form[action$="/confirm"] button[type="submit"]');
+            $supplier->pause(1500);
+            $this->proof($supplier, 'e2e01-langkah3-setelah-klik');
 
-$this->jsClick($supplier, 'form[action$="/confirm"] button[type="submit"]');
-$supplier->pause(1500);
-$this->proof($supplier, 'e2e01-langkah3-setelah-klik');
-
-$this->assertTrue(
-    $this->waitForRestockStatus($restock->id_restock, 'dikonfirmasi'),
-    "Restock tidak berstatus dikonfirmasi setelah supplier menekan Confirm.\n"
-    . "Kondisi form sebelum klik: {$kondisiForm}\n"
-    . 'Kondisi halaman sesudah klik: ' . $this->diagnose($supplier, 'form[action$="/confirm"]')
-);
-$this->proof($supplier, 'e2e01-langkah3-dikonfirmasi');
+            $this->assertTrue(
+                $this->waitForRestockStatus($restock->id_restock, 'dikonfirmasi'),
+                "Restock tidak berstatus dikonfirmasi setelah supplier menekan Confirm.\n"
+                . 'Kondisi halaman sesudah klik: ' . $this->diagnose($supplier, 'form[action$="/confirm"]')
+            );
+            $this->proof($supplier, 'e2e01-langkah3-dikonfirmasi');
 
             // SEMENTARA: mundurkan tanggal konfirmasi supaya shipped_at (waktu sekarang) lebih baru darinya
             DB::table('pemesanan_restock')->where('id_restock', $restock->id_restock)
                 ->update(['tanggal_dikonfirmasi' => now()->subDay()]);
 
             // ---- Langkah 4: Supplier A mengisi pengiriman
-            $supplier->visit('/supplier/restock/' . $key)->pause(1000);
+            $form = $this->findShipmentForm($supplier, $key);
             $this->step($supplier, 4, 'Supplier A mengisi data pengiriman', 'SUPPLIER');
 
-            $form = 'form[action*="/supplier/shipments/"]';
             $this->jsSet($supplier, "{$form} [name=\"carrier\"]", 'JNE');
             $this->jsSet($supplier, "{$form} [name=\"courier_name\"]", 'Budi Kurir');
             $this->jsSet($supplier, "{$form} [name=\"courier_phone\"]", '081255550001');
             $this->jsSet($supplier, "{$form} [name=\"tracking_number\"]", 'RESI-DUSK-0001');
-            $this->jsSet($supplier, "{$form} [name=\"shipped_at\"]", now()->format('Y-m-d H:i'), true);
-            $this->jsSet($supplier, "{$form} [name=\"estimated_arrival\"]", now()->addDays(3)->format('Y-m-d'));
+            $this->jsSet($supplier, "{$form} [name=\"shipped_at\"]", now()->format('Y-m-d H:i'));
+            $this->jsSet($supplier, "{$form} [name=\"estimated_arrival\"]", now()->addDays(3)->format('Y-m-d H:i'));
             $this->jsSet($supplier, "{$form} [name=\"shipping_note\"]", 'Hati-hati');
             $this->jsCheck($supplier, "{$form} [name=\"handed_over\"]");
             $supplier->pause(800);
             $this->proof($supplier, 'e2e01-langkah4-form-pengiriman');
 
             $this->jsClick($supplier, "{$form} button[type=\"submit\"]");
+            $supplier->pause(1500);
+            $this->proof($supplier, 'e2e01-langkah4-setelah-klik');
+
             $this->assertTrue(
                 $this->waitForRestockStatus($restock->id_restock, 'dikirim'),
-                'Restock tidak berstatus dikirim setelah data pengiriman disimpan'
+                "Restock tidak berstatus dikirim setelah data pengiriman disimpan.\n"
+                . 'Kondisi halaman sesudah klik: ' . $this->diagnose($supplier, $form)
             );
             $this->proof($supplier, 'e2e01-langkah4-dikirim');
 
@@ -303,10 +370,13 @@ $this->proof($supplier, 'e2e01-langkah3-dikonfirmasi');
             $owner->pause(800);
             $this->proof($owner, 'e2e01-langkah5-form-terima');
 
-            $this->jsClick($owner, 'form[action$="/receive"] button[type="submit"]');
+            $this->jsClickAndAccept($owner, 'form[action$="/receive"] button[type="submit"]');
+            $owner->pause(1500);
+
             $this->assertTrue(
                 $this->waitForRestockStatus($restock->id_restock, 'diterima'),
-                'Restock tidak berstatus diterima setelah owner menerima barang'
+                "Restock tidak berstatus diterima setelah owner menerima barang.\n"
+                . 'Kondisi halaman sesudah klik: ' . $this->diagnose($owner, 'form[action$="/receive"]')
             );
             $this->assertEqualsWithDelta(12, $this->stock($material), 0.0001, 'Stok freshener bukan 12 setelah restock');
 
@@ -323,7 +393,7 @@ $this->proof($supplier, 'e2e01-langkah3-dikonfirmasi');
             $this->slowType($kasir, 'customer_name', 'Pelanggan Dusk');
             $this->slowType($kasir, 'weight', '3');
             $this->pick($kasir, 'service', '1');
-            $this->jsClick($kasir, 'input[name="freshener"]');
+            $this->jsCheck($kasir, 'input[name="freshener"]');
             $this->pick($kasir, 'payment', 'cash_paid');
             $kasir->pause(800);
             $this->proof($kasir, 'e2e01-langkah6-form-pesanan');
@@ -339,12 +409,22 @@ $this->proof($supplier, 'e2e01-langkah3-dikonfirmasi');
             $supplier->visit('/processing')->pause(800);
             $this->step($supplier, 6, 'Petugas mulai shift lalu memproses pesanan', 'PETUGAS');
 
-            try {
-                $supplier->press('Start Work');
-            } catch (\Throwable) {
-                $supplier->clickLink('Start Work');
+            $adaForm = $supplier->script("return !!document.querySelector('form[action$=\"/shift/start\"] button[type=\"submit\"]');");
+            if (! ($adaForm[0] ?? false)) {
+                $this->fail('Form Start Work tidak ditemukan. Halaman sekarang: ' . $this->pageMap($supplier));
             }
-            $supplier->waitForLocation('/processing/work-session')->pause(800);
+
+            $this->jsClickAndAccept($supplier, 'form[action$="/shift/start"] button[type="submit"]');
+
+            try {
+                $supplier->waitUsing(10, 250, function () use ($supplier) {
+                    return str_contains($supplier->driver->getCurrentURL(), 'work-session');
+                });
+            } catch (\Throwable) {
+                $this->fail('Tidak masuk Work Session setelah Start Work. Halaman sekarang: ' . $this->pageMap($supplier));
+            }
+
+            $supplier->pause(800);
 
             // SEMENTARA: ubah status lewat permintaan dari browser petugas (menunggu Blade Work Session)
             $supplier->driver->manage()->timeouts()->setScriptTimeout(15);
