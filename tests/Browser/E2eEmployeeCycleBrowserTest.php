@@ -7,9 +7,12 @@ use App\Models\Order;
 use App\Models\OrderStatusHistory;
 use App\Models\Service;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Dusk\Browser;
+use Tests\Browser\Concerns\ClicksViaScript;
 use Tests\Browser\Concerns\ShowsSteps;
+use Tests\Browser\Concerns\UsesWorkSession;
 use Tests\DuskTestCase;
 
 /**
@@ -21,10 +24,11 @@ use Tests\DuskTestCase;
  */
 class E2eEmployeeCycleBrowserTest extends DuskTestCase
 {
-    use ShowsSteps;
+    use ShowsSteps, ClicksViaScript, UsesWorkSession;
 
     private const EMAIL = 'petugas.dusk@mamexpress.test';
     private const PASSWORD = 'Password123';
+    private const KODE = 'DUSK-0001';
 
     /** Prasyarat P0: satu pesanan antre_cuci (sama dengan makeOrder di ProcessingPrcTest). */
     private function createQueuedOrder(): Order
@@ -34,7 +38,7 @@ class E2eEmployeeCycleBrowserTest extends DuskTestCase
         $customer = Customer::create(['nama' => 'Pelanggan Dusk', 'no_telepon' => '089990000001']);
 
         $order = Order::create([
-            'kode_pesanan'      => 'DUSK-0001',
+            'kode_pesanan'      => self::KODE,
             'id_pelanggan'      => $customer->id_pelanggan,
             'id_user_kasir'     => $kasir->id_user,
             'id_layanan'        => (int) Service::where('nama_layanan', 'Laundry')->value('id_layanan'),
@@ -65,6 +69,46 @@ class E2eEmployeeCycleBrowserTest extends DuskTestCase
         $browser->click('button[type="submit"]');
     }
 
+    /**
+     * Owner menekan Activate/Deactivate di baris pegawai pada halaman Employees.
+     * Deactivate memunculkan dialog buatan aplikasi (#confirm-dialog) yang harus disetujui.
+     */
+    private function toggleEmployee(Browser $owner, User $staff, bool $withDialog): void
+    {
+        $owner->visit('/owner/employees?q=' . urlencode($staff->email))->pause(1000);
+
+        $form = 'form[action$="/owner/employees/' . $staff->getRouteKey() . '/status"]';
+
+        if (! $this->elementExists($owner, $form . ' button')) {
+            $this->fail("Tombol Activate/Deactivate tidak ditemukan ({$form}). Halaman sekarang: " . $this->pageMap($owner));
+        }
+
+        $owner->pause(600);
+        $this->proof($owner, 'e2e02-owner-baris-pegawai');
+
+        $this->jsClick($owner, $form . ' button');
+
+        if ($withDialog) {
+            $owner->waitFor('#confirm-dialog[open]', 5)->pause(1500);
+            $this->proof($owner, 'e2e02-dialog-deaktivasi');
+            $owner->click('#confirm-dialog-ok');
+        }
+
+        $owner->pause(1200);
+    }
+
+    private function waitForActive(User $staff, bool $expected, int $seconds = 10): bool
+    {
+        for ($i = 0; $i < $seconds * 2; $i++) {
+            if ((bool) User::where('id_user', $staff->id_user)->value('status_aktif') === $expected) {
+                return true;
+            }
+            usleep(500000);
+        }
+
+        return false;
+    }
+
     public function test_e2e02_siklus_pegawai_di_browser(): void
     {
         // Prasyarat: satu pesanan antre_cuci tersedia
@@ -93,18 +137,14 @@ class E2eEmployeeCycleBrowserTest extends DuskTestCase
             $petugas->waitForText('not been approved')->assertPathIs('/login');
             $this->proof($petugas, 'e2e02-langkah2-ditolak');
 
-            // ---- Langkah 3: owner mengaktifkan akun
+            // ---- Langkah 3: owner mengaktifkan akun lewat halaman Employees
             $this->login($owner, 'owner@mamexpress.test', 'password123');
             $owner->waitForLocation('/owner/dashboard');
-            $owner->visit('/owner/employees');
-            $this->step($owner, 3, 'Owner membuka daftar pegawai dan mengaktifkan akun', 'OWNER');
-            $owner->assertSee('Petugas Dusk');
+            $staff = User::where('email', self::EMAIL)->firstOrFail();
+            $this->step($owner, 3, 'Owner membuka daftar pegawai dan menekan Activate', 'OWNER');
 
-            // SEMENTARA: aktivasi lewat data karena selector tombol Employees belum diketahui.
-            // Kalau Blade Employees sudah dikirim, ganti baris ini dengan klik tombol di browser owner.
-            User::where('email', self::EMAIL)->update(['status_aktif' => true]);
-
-            $owner->refresh()->pause(1200);
+            $this->toggleEmployee($owner, $staff, false);
+            $this->assertTrue($this->waitForActive($staff, true), 'Akun petugas tidak menjadi aktif setelah owner menekan Activate');
             $this->proof($owner, 'e2e02-langkah3-aktif');
 
             // ---- Langkah 4: petugas login dan mulai shift
@@ -112,25 +152,27 @@ class E2eEmployeeCycleBrowserTest extends DuskTestCase
             $petugas->waitForLocation('/processing');
             $this->step($petugas, 4, 'Petugas masuk dan menekan Start Work', 'PETUGAS');
 
-            try {
-                $petugas->press('Start Work');
-            } catch (\Throwable) {
-                $petugas->clickLink('Start Work');   // kalau ternyata berupa link
-            }
-            $petugas->waitForLocation('/processing/work-session')->pause(800);
+            $this->startShift($petugas);
             $this->proof($petugas, 'e2e02-langkah4-shift');
 
-            // ---- Langkah 5: petugas memproses pesanan
-            // BELUM OTOMATIS: klik di Work Session menunggu Blade-nya. Sementara hanya dibuka dan difoto.
-            $this->step($petugas, 5, 'Petugas membuka Work Session (klik status: menunggu Blade)', 'PETUGAS');
-            $petugas->pause(1500);
-            $this->proof($petugas, 'e2e02-langkah5-work-session');
+            // ---- Langkah 5: petugas memproses pesanan lewat Work Session
+            $this->step($petugas, 5, 'Petugas memasukkan ' . self::KODE . ' dan menekan Update Status', 'PETUGAS');
+            $this->scanAndUpdate($petugas, self::KODE);
+
+            $pesanan = Order::where('kode_pesanan', self::KODE)->firstOrFail();
+            $this->assertSame(Order::STATUS_PROCESSED, $pesanan->status, 'Pesanan tidak menjadi diproses');
+            $this->assertDatabaseHas('riwayat_status_pesanan', [
+                'id_pesanan'  => $pesanan->id_pesanan,
+                'id_user'     => $staff->id_user,
+                'status_lama' => 'antre_cuci',
+                'status_baru' => 'diproses',
+            ]);
 
             // ---- Langkah 6: owner menonaktifkan, petugas memuat ulang dan dikeluarkan
-            $this->step($owner, 6, 'Owner menonaktifkan akun Petugas Dusk', 'OWNER');
-
-            // SEMENTARA: nonaktif lewat data (sama alasannya dengan langkah 3)
-            User::where('email', self::EMAIL)->update(['status_aktif' => false]);
+            $this->step($owner, 6, 'Owner menekan Deactivate dan menyetujui dialog', 'OWNER');
+            $this->toggleEmployee($owner, $staff, true);
+            $this->assertTrue($this->waitForActive($staff, false), 'Akun petugas tidak menjadi nonaktif setelah owner menyetujui dialog');
+            $this->proof($owner, 'e2e02-langkah6-nonaktif');
 
             $petugas->visit('/processing');
             $this->step($petugas, 6, 'Petugas dikeluarkan ke halaman login', 'PETUGAS');
